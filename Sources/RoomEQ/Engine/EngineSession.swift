@@ -602,6 +602,11 @@ final class EngineSession {
         return LatencyBreakdown(components: components, sampleRate: sampleRate)
     }
 
+    /// Overloads and capture discontinuities so far, for the drift log lines.
+    private func timingEvents(_ status: SplitLinkStatus) -> String {
+        "overloads capture \(status.captureOverloads) / output \(renderState?.overloadCount ?? 0), discontinuities \(status.discontinuities)"
+    }
+
     /// Called every ~100 ms on the engine queue:
     /// 1. health (stalls, unplayable output) -> fatal;
     /// 2. underruns -> grow the delay by one block (fade in the IOProc); at
@@ -646,16 +651,25 @@ final class EngineSession {
             let count = status.needCount - lastNeedTotals.count
             if count > 0 {
                 let mean = Double(status.needSum - lastNeedTotals.sum) / Double(count)
+                let stepsBefore = drift.absorbedSteps
                 let mismatch = drift.add(meanNeed: mean, at: runningSeconds)
                 self.drift = drift
-                if maintenanceTicks % (Self.ticksPerDriftCheck * 10) == 0 {
-                    Log.engine.debug(
-                        "Drift: mean need \(String(format: "%.2f", mean), privacy: .public) frames, change \(String(format: "%.2f", drift.lagChange ?? 0), privacy: .public), trend \(drift.trendPPM.map { String(format: "%.2f ppm", $0) } ?? "n/a", privacy: .public)"
+                let events = timingEvents(status)
+                if drift.absorbedSteps != stepsBefore, !mismatch {
+                    Log.engine.notice(
+                        "Drift: step of \(String(format: "%.1f", drift.lastStep ?? 0), privacy: .public) frames in the mean need absorbed (not a clock difference; \(drift.absorbedSteps) so far, \(events, privacy: .public))"
+                    )
+                }
+                // Persisted every 5 minutes so that a stop can be traced back.
+                if maintenanceTicks % (Self.ticksPerDriftCheck * 300) == 0 {
+                    Log.engine.notice(
+                        "Drift: mean need \(String(format: "%.2f", mean), privacy: .public) frames, change \(String(format: "%.2f", drift.lagChange ?? 0), privacy: .public), trend \(drift.trendPPM.map { String(format: "%.2f ppm", $0) } ?? "n/a", privacy: .public), steps absorbed \(String(format: "%.1f", drift.absorbedOffset), privacy: .public) frames"
                     )
                 }
                 if mismatch {
                     Log.engine.error(
-                        "Drift: clocks differ (change \(drift.lagChange ?? 0) frames, trend \(drift.trendPPM ?? 0) ppm): stopping")
+                        "Drift: clocks differ (change \(drift.lagChange ?? 0) frames, trend \(drift.trendPPM ?? 0) ppm, \(drift.absorbedSteps) steps absorbed, last \(drift.lastStep ?? 0) frames; \(events, privacy: .public)): stopping"
+                    )
                     return .fatal(DriftMonitor.message)
                 }
             }

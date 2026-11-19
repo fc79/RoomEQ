@@ -80,13 +80,91 @@ struct DriftMonitorTests {
         }
     }
 
-    @Test func lagJumpLargerThanABufferTrips() {
+    @Test func fastRampBeyondABufferTripsBeforeTheTrendWindow() {
+        // 150 ppm: 6.6 frames/s, below the step threshold (8.8), so it is
+        // drift; the mean passes one buffer (64) in about 10 s.
         var monitor = DriftMonitor(sampleRate: 44100, bufferFrames: 64)
-        for second in 1...5 { _ = monitor.add(meanNeed: 190, at: Double(second)) }
-        let first = monitor.add(meanNeed: 250, at: 6)  // averaged with the previous second: +30
-        let second = monitor.add(meanNeed: 270, at: 7)  // recent mean 260: +70 > 64
-        #expect(!first)
-        #expect(second)
+        var tripped: Int?
+        for second in 1...30 where tripped == nil {
+            if monitor.add(meanNeed: 190 + 6.615 * Double(second), at: Double(second)) { tripped = second }
+        }
+        #expect(tripped != nil && tripped! <= 12)
+        #expect(monitor.absorbedSteps == 0)
+    }
+
+    /// Replays the stop seen on hardware: flat for ~40 minutes, then +35
+    /// frames after an IO overload. It must not trip at any point while the
+    /// step crosses the whole window.
+    @Test func stepAfterAnOverloadNeverTrips() {
+        var monitor = DriftMonitor(sampleRate: 44100, bufferFrames: 64)
+        for second in 1...2700 {
+            let need: Double = second < 2379 ? 164 : 199
+            let tripped = monitor.add(meanNeed: need, at: Double(second))
+            #expect(!tripped, "tripped at \(second) s")
+            if tripped { break }
+        }
+        #expect(monitor.absorbedSteps == 1)
+        #expect(monitor.lastStep == 35)
+        #expect(abs(monitor.lagChange ?? 99) < 0.001)
+    }
+
+    @Test func stepSpreadOverTwoSamplesAndRepeatedStepsDoNotTrip() {
+        // A step can fall across two one-second means; several steps in the
+        // same direction minutes apart are still not a clock difference.
+        var monitor = DriftMonitor(sampleRate: 44100, bufferFrames: 64)
+        var need = 164.0
+        for second in 1...900 {
+            switch second {
+            case 100, 101, 400, 401, 701: need += 17.5  // 35 over two samples, twice, then 17.5
+            default: break
+            }
+            let tripped = monitor.add(meanNeed: need, at: Double(second))
+            #expect(!tripped, "tripped at \(second) s")
+            if tripped { break }
+        }
+        #expect(monitor.absorbedSteps == 5)
+        #expect(monitor.absorbedOffset == 87.5)
+    }
+
+    @Test func realDriftStillTripsAcrossAStep() {
+        // 10 ppm drift with a +35 step in the middle of the first window.
+        var monitor = DriftMonitor(sampleRate: 44100, bufferFrames: 64)
+        var tripped: Int?
+        for second in 1...120 where tripped == nil {
+            let need = 190 + 0.441 * Double(second) + (second >= 15 ? 35 : 0)
+            if monitor.add(meanNeed: need, at: Double(second)) { tripped = second }
+        }
+        #expect(tripped != nil && tripped! >= 30 && tripped! <= 31)
+        #expect(monitor.absorbedSteps == 1)
+    }
+
+    @Test func veryFastDriftTripsAsConsecutiveSteps() {
+        // 400 ppm at 44.1 kHz: 17.6 frames/s, above the step threshold at
+        // every sample; three jumps in a row stop it.
+        var monitor = DriftMonitor(sampleRate: 44100, bufferFrames: 512)
+        var tripped: Int?
+        for second in 1...30 where tripped == nil {
+            if monitor.add(meanNeed: 190 + 17.64 * Double(second), at: Double(second)) { tripped = second }
+        }
+        #expect(tripped == 4)
+    }
+
+    @Test func stepsInOppositeDirectionsDoNotCountAsARun() {
+        var monitor = DriftMonitor(sampleRate: 44100, bufferFrames: 64)
+        let needs: [Double] = [164, 164, 199, 164, 199, 164, 164]
+        for (index, need) in needs.enumerated() {
+            let tripped = monitor.add(meanNeed: need, at: Double(index + 1))
+            #expect(!tripped)
+        }
+    }
+
+    @Test func stepThresholdFollowsTheRateAndTheInterval() {
+        let low = DriftMonitor(sampleRate: 44100, bufferFrames: 64)
+        let high = DriftMonitor(sampleRate: 384000, bufferFrames: 64)
+        #expect(abs(low.stepThreshold(overSeconds: 1) - 8.82) < 1e-9)
+        #expect(abs(low.stepThreshold(overSeconds: 0.5) - 8) < 1e-9)  // floor
+        #expect(abs(high.stepThreshold(overSeconds: 1) - 76.8) < 1e-9)
+        #expect(abs(low.stepThreshold(overSeconds: 2) - 17.64) < 1e-9)
     }
 }
 

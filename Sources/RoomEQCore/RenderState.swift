@@ -457,6 +457,11 @@ public final class RenderStateHandle: @unchecked Sendable {
         RenderKernel.recordOverload(state: pointer)
     }
 
+    /// Device overloads counted so far (read without resetting anything).
+    public var overloadCount: UInt64 {
+        pointer.pointee.overloads.load(ordering: .relaxed)
+    }
+
     /// Peak |sample| of the tap input and of the output (both channels)
     /// since the previous call, for level diagnostics. Independent of
     /// `readMeters()`.

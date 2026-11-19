@@ -325,7 +325,25 @@ Every 100 ms on the engine queue (`AudioEngine.scheduleMaintenance`):
    one shortfall grows the delay once, not twice.
 3. **Drift** (`DriftMonitor`, once per second). It tracks the mean `need`
    per second. Fatal if the mean moves more than one buffer from its
-   baseline, or if a linear trend over a 30–120 s window exceeds 5 ppm.
+   baseline, or if a linear trend over a 30–120 s window exceeds 5 ppm and
+   the mean has also moved by at least 8 frames.
+   - **Steps are not drift.** After an IO overload the two IOProcs can
+     resume with a different phase: `need` jumps once (seen on hardware:
+     +35 frames at 44.1 kHz after 40 minutes) and then stays flat. Read as a
+     trend, such a step stopped a healthy session with the clock message.
+     So a jump between two consecutive samples larger than 200 ppm of the
+     rate over the interval (minimum 8 frames; 8.8 frames per second at
+     44.1 kHz) is absorbed: it is subtracted from all later samples, so
+     neither rule above sees it. It is logged as a notice with the overload
+     and discontinuity counters.
+   - **What still stops.** A clock difference up to 200 ppm is a ramp,
+     never a step, so the two rules catch it as before. A faster one jumps
+     at every sample: three absorbed jumps in a row in the same direction
+     are fatal (a phase step spreads over two samples at most). A step
+     larger than the margin also causes underruns, which the delay
+     adaptation above handles.
+   - A notice every 5 minutes logs the mean `need`, the change, the trend
+     and the absorbed total, so that a stop can be traced back.
 4. The first time the drift step runs, a `latencyChanged` event sends
    settled figures.
 
