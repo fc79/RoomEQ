@@ -138,15 +138,41 @@ struct DriftMonitorTests {
         #expect(monitor.absorbedSteps == 1)
     }
 
-    @Test func veryFastDriftTripsAsConsecutiveSteps() {
-        // 400 ppm at 44.1 kHz: 17.6 frames/s, above the step threshold at
-        // every sample; three jumps in a row stop it.
-        var monitor = DriftMonitor(sampleRate: 44100, bufferFrames: 512)
+    @Test func veryFastDriftTripsAsAddingUpSteps() {
+        // 400 ppm at 44.1 kHz: 17.64 frames/s, above the step threshold at
+        // every sample; 8 jumps (141 frames) pass two buffers (128).
+        var monitor = DriftMonitor(sampleRate: 44100, bufferFrames: 64)
         var tripped: Int?
         for second in 1...30 where tripped == nil {
             if monitor.add(meanNeed: 190 + 17.64 * Double(second), at: Double(second)) { tripped = second }
         }
-        #expect(tripped == 4)
+        #expect(tripped == 9)
+    }
+
+    @Test func blockStaircaseOfARealClockDifferenceTrips() {
+        // Very regular callbacks: 10 ppm shows up as one-block jumps every
+        // ~145 s instead of a ramp. The second stair stops it.
+        var monitor = DriftMonitor(sampleRate: 44100, bufferFrames: 64)
+        var tripped: Int?
+        for second in 1...1000 where tripped == nil {
+            let need = 164 + 64 * Double(second / 145)
+            if monitor.add(meanNeed: need, at: Double(second)) { tripped = second }
+        }
+        #expect(tripped == 290)
+    }
+
+    @Test func unevenSplitStepLeavesAHarmlessRemainder() {
+        // 35 = 28 + 7: the 7 stays in the samples (below the threshold) and
+        // is too small to count as a trend.
+        var monitor = DriftMonitor(sampleRate: 44100, bufferFrames: 64)
+        for second in 1...400 {
+            let need: Double = second < 200 ? 164 : (second == 200 ? 192 : 199)
+            let tripped = monitor.add(meanNeed: need, at: Double(second))
+            #expect(!tripped, "tripped at \(second) s")
+            if tripped { break }
+        }
+        #expect(monitor.absorbedSteps == 1)
+        #expect(abs((monitor.lagChange ?? 0) - 7) < 0.001)
     }
 
     @Test func stepsInOppositeDirectionsDoNotCountAsARun() {

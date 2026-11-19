@@ -92,8 +92,14 @@ public struct SplitHealthMonitor: Sendable {
 /// two consecutive samples larger than a clock difference could produce
 /// (`maximumRampPPM`) is therefore absorbed: it is subtracted from all later
 /// samples, so neither the trend nor the change since the start sees it.
-/// A real difference faster than `maximumRampPPM` jumps at every sample;
-/// `maximumConsecutiveSteps` such samples in a row stop the engine.
+///
+/// A real clock difference can also look like steps: both IOProcs work in
+/// whole blocks, so when their callbacks are very regular `need` moves as a
+/// staircase of one-block jumps in the direction of the drift (simulated:
+/// 10 ppm at 44.1 kHz and buffer 64 gives a block every ~145 s). Overload
+/// steps are rare and go either way; clock steps keep adding up. So the
+/// absorbed jumps of the last `stepWindow` seconds are summed, and a net
+/// total of `stepLimitBlocks` buffers or more stops the engine.
 public struct DriftMonitor: Sendable {
     public static let message = String(
         localized: "Gli orologi di cattura e uscita non coincidono: RoomEQ non converte la frequenza, quindi si ferma.")
@@ -101,9 +107,11 @@ public struct DriftMonitor: Sendable {
     /// Fastest change of `need` still read as drift (ppm of the rate). Two
     /// audio clocks differ by far less (typically under 100 ppm).
     public static let maximumRampPPM: Double = 200
-    /// A phase step spreads over at most two one-second samples; more jumps
-    /// in a row in the same direction are a clock difference.
-    public static let maximumConsecutiveSteps = 3
+    /// Absorbed jumps are summed over this many seconds...
+    public static let stepWindow: Double = 600
+    /// ...and a net total of this many buffers is a clock difference
+    /// (5 ppm at 44.1 kHz, buffer 64: two stairs within about 10 minutes).
+    public static let stepLimitBlocks: Double = 2
 
     public let sampleRate: Double
     public let bufferFrames: Int
@@ -120,8 +128,10 @@ public struct DriftMonitor: Sendable {
     public private(set) var absorbedSteps = 0
     /// The most recent absorbed jump (frames), for the log.
     public private(set) var lastStep: Double?
-    private var consecutiveSteps = 0
-    private var lastStepSign: Double = 0
+    private var recentSteps: [(time: Double, jump: Double)] = []
+
+    /// Net sum of the jumps absorbed in the last `stepWindow` seconds.
+    public var recentStepTotal: Double { recentSteps.reduce(0) { $0 + $1.jump } }
 
     public init(
         sampleRate: Double, bufferFrames: Int, ppmLimit: Double = 5, minimumWindow: Double = 30,
@@ -176,23 +186,21 @@ public struct DriftMonitor: Sendable {
     /// since start). Returns true when the clocks must be considered
     /// different: a sustained trend above `ppmLimit` together with a real
     /// change of at least `minimumTrendChange` frames, the mean moved by
-    /// more than one buffer (steps excluded), or too many steps in a row.
+    /// more than one buffer (steps excluded), or the absorbed steps keep
+    /// adding up in one direction.
     public mutating func add(meanNeed: Double, at time: Double) -> Bool {
         if let lastRaw {
             let jump = meanNeed - lastRaw.need
             if abs(jump) > stepThreshold(overSeconds: time - lastRaw.time) {
-                let sign: Double = jump > 0 ? 1 : -1
-                consecutiveSteps = consecutiveSteps > 0 && sign == lastStepSign ? consecutiveSteps + 1 : 1
-                lastStepSign = sign
                 absorbedOffset += jump
                 absorbedSteps += 1
                 lastStep = jump
-            } else {
-                consecutiveSteps = 0
+                recentSteps.append((time, jump))
             }
         }
         lastRaw = (time, meanNeed)
-        if consecutiveSteps >= Self.maximumConsecutiveSteps { return true }
+        while let first = recentSteps.first, time - first.time > Self.stepWindow { recentSteps.removeFirst() }
+        if abs(recentStepTotal) >= Self.stepLimitBlocks * Double(bufferFrames) { return true }
 
         samples.append((time, meanNeed - absorbedOffset))
         while let first = samples.first, time - first.time > maximumWindow { samples.removeFirst() }

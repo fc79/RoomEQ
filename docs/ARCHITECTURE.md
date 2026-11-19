@@ -336,12 +336,18 @@ Every 100 ms on the engine queue (`AudioEngine.scheduleMaintenance`):
      44.1 kHz) is absorbed: it is subtracted from all later samples, so
      neither rule above sees it. It is logged as a notice with the overload
      and discontinuity counters.
-   - **What still stops.** A clock difference up to 200 ppm is a ramp,
-     never a step, so the two rules catch it as before. A faster one jumps
-     at every sample: three absorbed jumps in a row in the same direction
-     are fatal (a phase step spreads over two samples at most). A step
-     larger than the margin also causes underruns, which the delay
-     adaptation above handles.
+   - **What still stops.** A real clock difference is not always a ramp:
+     both IOProcs work in whole blocks, so with very regular callbacks
+     `need` climbs as a staircase of one-block jumps (simulated: 10 ppm at
+     44.1 kHz, buffer 64, gives a stair every ~145 s). Overload steps are
+     rare and go either way; clock stairs keep adding up. So the absorbed
+     jumps of the last 10 minutes are summed, and a net total of two
+     buffers or more is fatal. A simulation of block callbacks on two
+     clocks (3–150 ppm, both signs, ±0.5 and ±3 frames of timing jitter)
+     stopped in every case: within about 2 minutes with ±3 frames, as
+     before; with ±0.5 frames, up to ~11 minutes at 5 ppm (the old rule took
+     about 1 minute). In that time each stair either adds latency or causes
+     underruns, which the delay adaptation above handles.
    - A notice every 5 minutes logs the mean `need`, the change, the trend
      and the absorbed total, so that a stop can be traced back.
 4. The first time the drift step runs, a `latencyChanged` event sends

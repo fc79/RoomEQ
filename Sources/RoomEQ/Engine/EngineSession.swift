@@ -668,7 +668,7 @@ final class EngineSession {
                 }
                 if mismatch {
                     Log.engine.error(
-                        "Drift: clocks differ (change \(drift.lagChange ?? 0) frames, trend \(drift.trendPPM ?? 0) ppm, \(drift.absorbedSteps) steps absorbed, last \(drift.lastStep ?? 0) frames; \(events, privacy: .public)): stopping"
+                        "Drift: clocks differ (change \(drift.lagChange ?? 0) frames, trend \(drift.trendPPM ?? 0) ppm, \(drift.absorbedSteps) steps absorbed, net \(drift.recentStepTotal) frames in 10 min, last \(drift.lastStep ?? 0) frames; \(events, privacy: .public)): stopping"
                     )
                     return .fatal(DriftMonitor.message)
                 }
