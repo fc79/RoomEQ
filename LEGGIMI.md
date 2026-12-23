@@ -89,6 +89,8 @@ Al primo avvio RoomEQ non ha filtri, ha un solo preset vuoto chiamato «Senza no
 
 RoomEQ chiede a Core Audio un «process tap» sull'uscita attuale di macOS. Il tap cattura l'audio di tutte le app tranne quelle escluse (e RoomEQ stesso) e le silenzia sulla scheda finché RoomEQ sta leggendo. RoomEQ fa passare l'audio catturato dall'equalizzatore e riproduce il risultato sulla stessa scheda. Non c'è nessun dispositivo audio virtuale e nessuna conversione della frequenza di campionamento. Se RoomEQ si chiude o va in crash, il tap sparisce e le app tornano a suonare direttamente sulla scheda, senza che RoomEQ debba fare nulla.
 
+RoomEQ non tiene sveglio il Mac: se non suona niente, il Mac va in stop come al solito. La correzione si ferma prima dello stop e riparte da sola al risveglio, quindi per un attimo l'audio può mancare o passare senza correzione. Durante una registrazione, invece, RoomEQ tiene sveglio il Mac.
+
 A parte, e solo quando lo chiedi, RoomEQ può registrare su file l'audio di app che scegli (vedi [Registrare l'audio delle app](#registrare-laudio-delle-app)). In ogni altro caso l'audio non viene mai scritto su disco.
 
 ## L'icona nella barra dei menu
@@ -221,6 +223,7 @@ La registrazione non si ferma se cambi l'uscita di macOS, né se la **stessa sch
 - Quando restano meno di 10 minuti di spazio, RoomEQ avvisa («Disco quasi pieno»). Con meno di 50 MB liberi, o per un errore di scrittura, **si ferma da sola**; i file salvati sono completi.
 - Se il disco è troppo lento, una breve parte di audio può andare persa: viene sostituita da silenzio, così il file mantiene la sua durata e resta allineato agli altri, e RoomEQ mostra un avviso.
 - Se dopo un cambio non riesce a seguire la nuova uscita (nemmeno dopo 30 secondi di tentativi), la registrazione si ferma con un messaggio; i file salvati sono completi.
+- Mentre registri il Mac non va in stop da solo, nemmeno se le app sono in silenzio. Ricordati di premere **Ferma**.
 - Si registrano solo le app che spunti; il suono delle altre app no.
 - Il permesso **Registrazione schermo e audio di sistema** vale anche per la registrazione.
 

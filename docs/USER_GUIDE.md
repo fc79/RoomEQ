@@ -20,6 +20,8 @@ Interface labels below match the English interface. If your Mac is set to Italia
 
 RoomEQ asks Core Audio for a "process tap" on the current macOS output device. The tap captures the audio of all apps except the ones you excluded (and RoomEQ itself), and silences them on the device while RoomEQ is reading. RoomEQ runs the captured audio through the EQ and plays the result on the same device. There is no virtual audio device and no sample-rate conversion. If RoomEQ quits or crashes, the tap disappears and the apps play directly to the device again, without RoomEQ having to do anything.
 
+RoomEQ does not keep the Mac awake: with nothing playing, the Mac goes to sleep as usual. The correction stops before the sleep and starts again by itself at the wake, so for a moment the audio may be silent or uncorrected. While you are recording, RoomEQ does keep the Mac awake.
+
 Separately, and only when you ask for it, RoomEQ can record the audio of chosen apps to files (see [Recording app audio](#recording-app-audio)). Audio is never written to disk otherwise.
 
 ## The menu bar icon
@@ -152,6 +154,7 @@ Recording does not stop if you switch the macOS output, or if the **same device*
 - When fewer than 10 minutes of space are left, RoomEQ warns you ("Disk almost full"). With less than 50 MB free, or on a write error, **it stops by itself**; the files saved are complete.
 - If the disk is too slow to keep up, a short piece of audio may be lost: it is replaced with silence, so the file keeps its length and stays aligned with the others, and RoomEQ shows a warning.
 - If the output cannot be followed after a change (even after 30 seconds of retries), recording stops with a message; saved files are complete.
+- The Mac does not go to sleep by itself while you record, even if the apps are silent. Remember to click **Stop**.
 - Only the apps you tick are recorded; the sound of other apps is not.
 - The **Screen & System Audio Recording** permission covers recording too.
 

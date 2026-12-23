@@ -525,6 +525,32 @@ unit-tested; the Core Audio part is in `RoomEQ/Engine`.
   "Skip silence" saved in `UserDefaults` under `recording.apps` and
   `recording.skipSilence`) and the menu bar red dot.
 
+### 3.12 The Mac's sleep (`IdleSleep.swift`, `SystemSleep.swift`)
+
+- **Why it matters.** coreaudiod holds one `PreventUserIdleSystemSleep`
+  assertion per running IO context, created for the PID of the process that
+  runs it, also when only silence goes through. RoomEQ runs two contexts
+  (output device and capture aggregate) all the time.
+- **Idle sleep.** `IdleSleep` sets `kAudioHardwarePropertySleepingIsAllowed`
+  to 1 for RoomEQ's process before every session. Other processes are not
+  affected: an app that plays has its own assertion. Checked with a test
+  program on macOS 26.6 (23 December 2026): the assertion disappears while
+  the IO goes on, for a device and for a private aggregate, and a second
+  process playing on the same device keeps its own.
+- **Recording.** The setting is per process, so it would cover the recording
+  aggregates too. It goes back to 0 as long as `RecordingController` has a
+  session (`IdleSleepPolicy`).
+- **Sleep and wake.** On `NSWorkspace.willSleepNotification` the controller
+  tears the session down synchronously (at most 2 s) and waits in
+  `.starting`. Left running, it could look stalled at the wake (§3.8) and
+  end in `.failed`, which does not retry. While asleep, `launch(on:)` holds
+  every start (`SystemSleepGate`). On `didWakeNotification` it
+  starts on the current macOS output with a retry window (§6.3). Using the
+  switch also ends the hold, in case the wake was not reported. Off, paused and failed
+  stay as they are.
+- `pmset -g assertions` shows the assertions and the PID they were created
+  for.
+
 ## 4. DSP
 
 All real-time DSP lives in `RoomEQCore`.
@@ -702,6 +728,7 @@ stateDiagram-v2
     starting --> starting: failed inside retry window (retry after 1.5 s)
     starting --> failed: failed outside window / permission
     running --> starting: restart (buffer, exclusions, output change, format change)
+    running --> starting: Mac going to sleep (starts at the wake)
     running --> starting: device lost (follows the new macOS output)
     running --> failed: fatal event / too many automatic restarts
     starting --> paused: output has "No correction"
@@ -762,7 +789,7 @@ preset.
 ### 6.3 Start retry window
 
 The start at launch (and at login), an automatic resume, a change of the
-macOS output and a device loss open a **30 s retry window**
+macOS output, a device loss and the Mac's wake (§3.12) open a **30 s retry window**
 (`startRetryWindow`). The code explains that a device just switched on or
 plugged in often has irregular IO for a moment. Inside the window:
 
@@ -836,12 +863,14 @@ most.
 | Listener queue (serial) | Session property listener blocks. They never block; they forward to the engine queue (the rate listener also sets `muted`). |
 | `deviceQueue` | HAL reads for the device list; (un)registration of the controller's listeners. |
 | `slowDeviceQueue` | Setting the default output; setting the sample rate and waiting for it. |
+| `IdleSleep.queue` | Writes of the idle-sleep setting (§3.12). |
 | `loginItemQueue`, `importQueue` | `SMAppService` calls; REW file parsing. |
 | HAL IO threads | `captureIOProc`, `outputIOProc`, overload C listeners. |
 
 **Deadlock rule** (`AudioEngine.swift`): the engine queue never waits for
 the main thread. The main thread waits for the engine queue only in
-`stopSynchronously`, at termination, with a timeout.
+`stopSynchronously`, at termination and before the Mac sleeps, with a
+timeout.
 
 **Real-time rules.** These apply to the code on IO threads: `RenderKernel`,
 `DSPProcessor.process/apply`, `SampleRing`, `CaptureKernel`,
