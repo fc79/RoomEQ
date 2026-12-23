@@ -68,6 +68,13 @@
 // so stop, pause, any new launch or failure cancels it. Retries never count
 // as automatic restarts.
 //
+// Sleep: RoomEQ lets the Mac sleep with the correction on (IdleSleep.swift).
+// Before the sleep the session is torn down and the state goes to
+// `.starting`; while asleep `launch(on:)` holds every start (`sleepGate`).
+// At the wake it starts again with a retry window, on whatever the macOS
+// output is by then. Not counted as an automatic restart. A session left
+// running across a sleep could look stalled and end in `.failed`.
+//
 // Invariant: there is never a running engine session the controller does
 // not know about. A session becomes "active" only when its start completes
 // while that launch is still wanted; any other completed start is stopped
@@ -336,6 +343,7 @@ final class AudioEngineController {
     @ObservationIgnored private var deviceListeners: [PropertyListener] = []
     @ObservationIgnored private var automaticRestarts: [Date] = []
     @ObservationIgnored private var prepared = false
+    @ObservationIgnored private var sleepGate = SystemSleepGate()
     /// Current EQ design (coefficients at `eqSampleRate`). Observed, so
     /// views calling `curveResponse` refresh when it changes.
     private var eqDesign: EQDesign
@@ -390,6 +398,7 @@ final class AudioEngineController {
         guard !prepared else { return }
         prepared = true
         engine.eventHandler = { [weak self] event in self?.handle(event) }
+        observeSleep()
         refreshLaunchAtLoginStatus()
         refreshDevices()
         if settings.isCorrectionOn {
@@ -424,6 +433,51 @@ final class AudioEngineController {
         }
     }
 
+    // MARK: Sleep and wake
+
+    /// Handlers run synchronously on the main thread (`queue: nil`, posted
+    /// there by AppKit): macOS waits for the "will sleep" one, so the tap and
+    /// the IOProcs are gone before the Mac sleeps.
+    private func observeSleep() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.systemWillSleep() }
+        }
+        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: nil) { [weak self] _ in
+            MainActor.assumeIsolated { self?.systemDidWake() }
+        }
+    }
+
+    private func systemWillSleep() {
+        guard sleepGate.willSleep(isCorrecting: state == .running || state == .starting) else { return }
+        Log.app.notice("The Mac is going to sleep: correction stopped until it wakes")
+        waitForWake()
+        engine.stopSynchronously()
+    }
+
+    private func systemDidWake() {
+        guard sleepGate.didWake(isWaiting: state == .starting) else { return }
+        Log.app.notice("The Mac woke up: starting the correction again")
+        automaticRestarts.removeAll()
+        openRetryWindow()  // a USB device may need a moment to come back
+        startOnSystemOutput(statusText: CorrectionStatusText.restarting)
+    }
+
+    /// `.starting` with nothing in flight and no retry pending, until
+    /// `systemDidWake`.
+    private func waitForWake() {
+        startRetryDeadline = nil
+        rateChangeRetryAvailable = false
+        automaticRestartGeneration = nil
+        replacedSessionID = nil  // a late failure of it must not count now
+        replacedSessionDate = nil
+        invalidatePendingLaunches()
+        clearActiveSession()
+        state = .starting
+        transitionStatus = CorrectionStatusText.restarting
+        lastError = nil
+    }
+
     // MARK: The "Correzione" switch
 
     /// One-line localized status for the panel, e.g. "Correzione attiva ·
@@ -450,6 +504,8 @@ final class AudioEngineController {
     /// turned on or off, so the saved setting always matches it.
     func setCorrectionOn(_ on: Bool) {
         guard state != .stopping else { return }
+        // The user is here, so the Mac is awake even if no wake was reported.
+        _ = sleepGate.didWake(isWaiting: false)
         if settings.isCorrectionOn != on {
             settings.isCorrectionOn = on
             saveSettings()
@@ -473,7 +529,13 @@ final class AudioEngineController {
         audioCapturePermissionLikelyDenied = false
         lastError = nil
         state = .starting
-        transitionStatus = CorrectionStatusText.starting
+        startOnSystemOutput(statusText: CorrectionStatusText.starting)
+    }
+
+    /// Reads the devices, then launches on the macOS default output. The
+    /// state is `.starting`.
+    private func startOnSystemOutput(statusText: String) {
+        transitionStatus = statusText
         let generation = invalidatePendingLaunches()
         refreshDevices { [weak self] in
             guard let self, self.state == .starting, self.launchGeneration == generation else { return }
@@ -482,7 +544,7 @@ final class AudioEngineController {
                 if !self.retryWithinWindow(after: noOutput) { self.fail(noOutput) }
                 return
             }
-            self.launch(on: device, statusText: CorrectionStatusText.starting)
+            self.launch(on: device, statusText: statusText)
         }
     }
 
@@ -876,6 +938,12 @@ final class AudioEngineController {
     private func launch(on device: OutputDeviceInfo, statusText: String) {
         if settings.engineMode(userWantsOn: true, outputUID: device.uid) == .paused {
             pause(on: device)
+            return
+        }
+        guard !sleepGate.isAsleep else {
+            Log.app.info("Start held until the Mac wakes")
+            waitForWake()
+            engine.stop()
             return
         }
         if let activeSessionID {

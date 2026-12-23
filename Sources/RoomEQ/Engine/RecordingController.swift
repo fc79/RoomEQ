@@ -63,7 +63,7 @@ final class RecordingController {
     private(set) var savedFiles: [URL] = []
 
     @ObservationIgnored private let defaults = UserDefaults.standard
-    /// The Mac is kept awake exactly as long as there is a session.
+    /// As long as there is a session, RoomEQ's audio IO keeps the Mac awake.
     @ObservationIgnored private var session: RecordingSession? {
         didSet {
             if (session == nil) != (oldValue == nil) { IdleSleep.setRecording(session != nil) }

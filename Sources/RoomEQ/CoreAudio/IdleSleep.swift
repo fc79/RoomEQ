@@ -38,7 +38,8 @@ enum IdleSleep {
                 value: UInt32(allowed ? 1 : 0), "Impostazione dello stop automatico")
             Log.engine.info("Idle sleep during audio IO: \(allowed ? "allowed" : "not allowed", privacy: .public)")
         } catch {
-            // Not fatal: the correction works, the Mac just stays awake.
+            // Not fatal, but the previous setting stays: the Mac may not
+            // sleep, or may sleep during a recording.
             Log.engine.error("Idle sleep setting failed: \(error.localizedDescription, privacy: .public)")
         }
     }

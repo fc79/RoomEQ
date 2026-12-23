@@ -14,7 +14,7 @@
 //
 // Deadlock rule: the engine queue never waits (sync) for the main thread.
 // The main thread may wait for the engine queue only in `stopSynchronously`
-// (app termination / signals).
+// (app termination / signals, the Mac going to sleep).
 //
 // Every event carries the ID of the session it refers to, so the controller
 // can ignore events from sessions that have already been replaced.
@@ -113,15 +113,16 @@ final class AudioEngine: @unchecked Sendable {
     /// Blocks until everything is torn down, at most `timeout` seconds (if
     /// the engine queue is stuck, quitting must not hang; the HAL then cleans
     /// up the private tap and aggregate when the process exits). For app
-    /// termination and SIGINT/SIGTERM/SIGHUP only.
+    /// termination, SIGINT/SIGTERM/SIGHUP and the Mac going to sleep only.
     func stopSynchronously(timeout: Double = 2) {
+        latestStart.add(1, ordering: .relaxed)  // a start still queued is not worth waiting for
         let done = DispatchSemaphore(value: 0)
         queue.async { [self] in
             stopSession()
             done.signal()
         }
         if done.wait(timeout: .now() + timeout) == .timedOut {
-            Log.engine.error("Engine did not stop within \(timeout) s; quitting anyway")
+            Log.engine.error("Engine did not stop within \(timeout) s; going on anyway")
         }
     }
 
