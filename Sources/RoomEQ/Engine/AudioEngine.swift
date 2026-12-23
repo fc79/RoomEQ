@@ -78,6 +78,7 @@ final class AudioEngine: @unchecked Sendable {
                 return
             }
             stopSession()
+            IdleSleep.apply()
             let session = EngineSession(id: nextSessionID, configuration: configuration)
             nextSessionID += 1
             let sessionID = session.id

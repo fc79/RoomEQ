@@ -322,6 +322,7 @@
 "Creazione della callback di uscita" = "Creating the output callback";
 "Formato tap" = "Tap format";
 "Frequenze disponibili" = "Available sample rates";
+"Impostazione dello stop automatico" = "Setting automatic sleep";
 "Impostazione dell'uscita di macOS" = "Setting the macOS output";
 "Impostazione della frequenza di campionamento" = "Setting the sample rate";
 "Impostazione dimensione buffer" = "Setting the buffer size";

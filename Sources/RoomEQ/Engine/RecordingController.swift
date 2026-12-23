@@ -63,7 +63,12 @@ final class RecordingController {
     private(set) var savedFiles: [URL] = []
 
     @ObservationIgnored private let defaults = UserDefaults.standard
-    @ObservationIgnored private var session: RecordingSession?
+    /// The Mac is kept awake exactly as long as there is a session.
+    @ObservationIgnored private var session: RecordingSession? {
+        didSet {
+            if (session == nil) != (oldValue == nil) { IdleSleep.setRecording(session != nil) }
+        }
+    }
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var listeners: [PropertyListener] = []
     @ObservationIgnored private let listenerQueue = DispatchQueue(label: "com.federicociapi.RoomEQ.recording.listeners")
